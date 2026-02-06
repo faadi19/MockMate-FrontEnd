@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, ReactNode, useCallback } from "react";
 import axios from "axios";
 import { API_BASE_URL } from "../config/api";
 import { clearDemoMode } from "../utils/demoMode";
@@ -28,6 +28,7 @@ type AuthContextType = {
   logout: () => void;
   refreshUser: () => Promise<void>;
   handleGoogleAuthCallback: (token: string, user?: User) => Promise<void>;
+  deleteAccount: () => Promise<void>;
 };
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -37,32 +38,11 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [token, setToken] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
-  // Session timeout: 24 hours (in milliseconds)
-  const SESSION_TIMEOUT = 24 * 60 * 60 * 1000; // 24 hours
 
-  // Check if session is expired
-  const isSessionExpired = (): boolean => {
-    const lastActivity = localStorage.getItem("lastActivity");
-    if (!lastActivity) return true;
-
-    const lastActivityTime = parseInt(lastActivity, 10);
-    const now = Date.now();
-    return (now - lastActivityTime) > SESSION_TIMEOUT;
-  };
 
   // Update last activity timestamp
   const updateLastActivity = () => {
     localStorage.setItem("lastActivity", Date.now().toString());
-  };
-
-  // Auto logout function
-  const autoLogout = () => {
-    localStorage.removeItem("token");
-    localStorage.removeItem("user");
-    localStorage.removeItem("lastActivity");
-    setUser(null);
-    setToken(null);
-    window.location.href = "/login";
   };
 
   // Load from localStorage on refresh
@@ -155,7 +135,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   }, [token]);
 
   // 1️⃣ LOGIN
-  const login = async (email: string, password: string) => {
+  const login = useCallback(async (email: string, password: string) => {
     clearDemoMode();
     const res = await axios.post(`${API_BASE_URL}/api/auth/login`, {
       email,
@@ -172,10 +152,10 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     localStorage.setItem("user", JSON.stringify(user));
     updateLastActivity(); // Set activity timestamp on login
     return user;
-  };
+  }, []);
 
   // 2️⃣ SIGNUP
-  const signup = async (
+  const signup = useCallback(async (
     name: string,
     email: string,
     password: string,
@@ -200,10 +180,10 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     localStorage.setItem("token", token);
     localStorage.setItem("user", JSON.stringify(user));
     updateLastActivity(); // Set activity timestamp on signup
-  };
+  }, []);
 
   // 3️⃣ REFRESH USER DATA
-  const refreshUser = async () => {
+  const refreshUser = useCallback(async () => {
     const currentToken = token || localStorage.getItem("token");
     if (!currentToken) return;
 
@@ -217,10 +197,10 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     } catch (error) {
       console.error("Failed to refresh user:", error);
     }
-  };
+  }, [token]);
 
   // 4️⃣ HANDLE GOOGLE OAUTH CALLBACK
-  const handleGoogleAuthCallback = async (authToken: string, authUser?: User) => {
+  const handleGoogleAuthCallback = useCallback(async (authToken: string, authUser?: User) => {
     clearDemoMode();
     setToken(authToken);
     localStorage.setItem("token", authToken);
@@ -243,19 +223,40 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         // Token is still saved, user can be fetched later
       }
     }
-  };
+  }, []);
 
   // 5️⃣ LOGOUT
-  const logout = () => {
+  const logout = useCallback(() => {
     localStorage.removeItem("token");
     localStorage.removeItem("user");
     localStorage.removeItem("lastActivity");
+    sessionStorage.clear(); // Clear Google auth modes
 
     setUser(null);
     setToken(null);
 
     window.location.href = "/login";
-  };
+  }, []);
+
+  // 6️⃣ DELETE ACCOUNT
+  const deleteAccount = useCallback(async () => {
+    const currentToken = token || localStorage.getItem("token");
+    if (!currentToken) return;
+
+    await axios.delete(`${API_BASE_URL}/api/auth/delete-account`, {
+      headers: { Authorization: `Bearer ${currentToken}` },
+    });
+
+    // Cleanup local state
+    localStorage.removeItem("token");
+    localStorage.removeItem("user");
+    localStorage.removeItem("lastActivity");
+    sessionStorage.clear(); // Clear Google auth modes
+    setUser(null);
+    setToken(null);
+
+    window.location.href = "/signup"; // Redirect to signup as per user request
+  }, [token]);
 
   return (
     <AuthContext.Provider
@@ -269,6 +270,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         logout,
         refreshUser,
         handleGoogleAuthCallback,
+        deleteAccount,
       }}
     >
       {children}

@@ -171,14 +171,14 @@ const PerformancePage = () => {
               problemSolving: res.data.summary.answerQuality?.problemSolving || 0,
             },
             bodyLanguage: {
-              eyeContact: res.data.summary.bodyLanguage?.eyeContact || 0,
-              engagement: res.data.summary.bodyLanguage?.engagement || 0,
-              attention: res.data.summary.bodyLanguage?.attention || 0,
-              stability: res.data.summary.bodyLanguage?.stability || 0,
+              eyeContact: res.data.summary.bodyLanguage?.eyeContact || res.data.summary.bodyLanguage?.eye_contact || 0,
+              engagement: res.data.summary.bodyLanguage?.engagement || res.data.summary.bodyLanguage?.engagement_score || 0,
+              attention: res.data.summary.bodyLanguage?.attention || res.data.summary.bodyLanguage?.attention_score || 0,
+              stability: res.data.summary.bodyLanguage?.stability || res.data.summary.bodyLanguage?.stability_score || 0,
               expression: res.data.summary.bodyLanguage?.expression || 'neutral',
-              expressionConfidence: res.data.summary.bodyLanguage?.expressionConfidence || 0,
-              dominantExpression: res.data.summary.bodyLanguage?.dominantExpression || 'neutral',
-              overallScore: res.data.summary.bodyLanguage?.overallScore || 0,
+              expressionConfidence: res.data.summary.bodyLanguage?.expressionConfidence || res.data.summary.bodyLanguage?.expression_confidence || 0,
+              dominantExpression: res.data.summary.bodyLanguage?.dominantExpression || res.data.summary.bodyLanguage?.dominant_behavior || 'neutral',
+              overallScore: res.data.summary.bodyLanguage?.overallScore || res.data.summary.bodyLanguage?.overall_score || 0,
             },
           };
 
@@ -271,13 +271,13 @@ const PerformancePage = () => {
               problemSolving: res.data.problemSolving || res.data.answerQuality?.problemSolving || 0,
             },
             bodyLanguage: {
-              eyeContact: res.data.bodyLanguage?.eyeContact || res.data.eyeContact || 0,
-              engagement: res.data.bodyLanguage?.engagement || res.data.engagement || 0,
-              attention: res.data.bodyLanguage?.attention || res.data.attention || 0,
-              stability: res.data.bodyLanguage?.stability || res.data.stability || 0,
+              eyeContact: res.data.bodyLanguage?.eyeContact || res.data.bodyLanguage?.eye_contact || res.data.eyeContact || res.data.eye_contact || 0,
+              engagement: res.data.bodyLanguage?.engagement || res.data.bodyLanguage?.engagement_score || res.data.engagement || 0,
+              attention: res.data.bodyLanguage?.attention || res.data.bodyLanguage?.attention_score || res.data.attention || 0,
+              stability: res.data.bodyLanguage?.stability || res.data.bodyLanguage?.stability_score || res.data.stability || 0,
               expression: res.data.bodyLanguage?.expression || res.data.expression || 'neutral',
-              expressionConfidence: res.data.bodyLanguage?.expressionConfidence || res.data.expressionConfidence || 0,
-              dominantExpression: res.data.bodyLanguage?.dominantExpression || res.data.dominantExpression || 'neutral',
+              expressionConfidence: res.data.bodyLanguage?.expressionConfidence || res.data.bodyLanguage?.expression_confidence || res.data.expressionConfidence || 0,
+              dominantExpression: res.data.bodyLanguage?.dominantExpression || res.data.bodyLanguage?.dominant_behavior || res.data.dominantExpression || 'neutral',
               overallScore: res.data.bodyLanguage?.overallScore ||
                 (res.data.bodyLanguage?.eyeContact && res.data.bodyLanguage?.engagement &&
                   res.data.bodyLanguage?.attention && res.data.bodyLanguage?.stability

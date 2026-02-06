@@ -101,13 +101,13 @@ export default function ReportDetailPage() {
             problemSolving: safeNum(answerQualityRaw?.problemSolving ?? raw?.problemSolving),
           },
           bodyLanguage: {
-            eyeContact: safeNum(bodyLanguageRaw?.eyeContact),
-            engagement: safeNum(bodyLanguageRaw?.engagement),
-            attention: safeNum(bodyLanguageRaw?.attention),
-            stability: safeNum(bodyLanguageRaw?.stability),
-            dominantExpression: bodyLanguageRaw?.dominantExpression || bodyLanguageRaw?.dominantBehavior || bodyLanguageRaw?.dominant_behavior,
-            expressionConfidence: safeNum(bodyLanguageRaw?.expressionConfidence),
-            overallScore: safeNum(bodyLanguageRaw?.overallScore),
+            eyeContact: safeNum(bodyLanguageRaw?.eyeContact ?? bodyLanguageRaw?.eye_contact),
+            engagement: safeNum(bodyLanguageRaw?.engagement ?? bodyLanguageRaw?.engagement_score),
+            attention: safeNum(bodyLanguageRaw?.attention ?? bodyLanguageRaw?.attention_score),
+            stability: safeNum(bodyLanguageRaw?.stability ?? bodyLanguageRaw?.stability_score),
+            dominantExpression: bodyLanguageRaw?.dominantExpression || bodyLanguageRaw?.dominantBehavior || bodyLanguageRaw?.dominant_behavior || bodyLanguageRaw?.expression,
+            expressionConfidence: safeNum(bodyLanguageRaw?.expressionConfidence ?? bodyLanguageRaw?.expression_confidence),
+            overallScore: safeNum(bodyLanguageRaw?.overallScore ?? bodyLanguageRaw?.overall_score),
           },
           questions: Array.isArray(raw?.questions)
             ? raw.questions.map((q: any) => ({

@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { Search, Briefcase } from 'lucide-react';
 import { API_BASE_URL } from '../../config/api';
 import InputField from './InputField';
+import { filterInappropriateSuggestions } from '../../utils/roleStandardizer';
 
 interface RoleAutocompleteProps {
     value: string;
@@ -44,8 +45,10 @@ const RoleAutocomplete: React.FC<RoleAutocompleteProps> = ({
             if (res.ok) {
                 const data = await res.json();
                 const suggestionsList = Array.isArray(data) ? data : (data.suggestions || []);
-                setSuggestions(suggestionsList);
-                setShowSuggestions(suggestionsList.length > 0);
+                // Filter out inappropriate suggestions
+                const filteredSuggestions = filterInappropriateSuggestions(suggestionsList);
+                setSuggestions(filteredSuggestions);
+                setShowSuggestions(filteredSuggestions.length > 0);
             }
         } catch (err) {
             console.error("Error fetching suggestions:", err);

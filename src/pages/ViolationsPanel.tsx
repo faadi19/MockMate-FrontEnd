@@ -38,18 +38,16 @@ const ViolationsPanel = () => {
 
     // Pagination state
     const [currentPage, setCurrentPage] = useState(1);
-    const [totalPages, setTotalPages] = useState(1);
-    const [totalViolations, setTotalViolations] = useState(0);
+
 
     const fetchViolations = async () => {
         setLoading(true);
         try {
             const token = localStorage.getItem("token");
             const queryParams = new URLSearchParams({
-                page: currentPage.toString(),
-                limit: "10",
+                page: "1",
+                limit: "1000",
                 search: searchQuery,
-                type: typeFilter !== 'all' ? typeFilter : ''
             });
 
             const response = await fetch(`${API_BASE_URL}/api/admin/violations?${queryParams}`, {
@@ -76,8 +74,6 @@ const ViolationsPanel = () => {
                 });
 
                 setViolations(extractedViolations);
-                setTotalPages(data.totalPages || 1);
-                setTotalViolations(data.totalResults || data.totalViolations || data.total || (data.totalPages ? data.totalPages * 10 : extractedViolations.length));
             }
         } catch (err) {
             console.error("Failed to fetch violations:", err);
@@ -88,10 +84,13 @@ const ViolationsPanel = () => {
 
     useEffect(() => {
         fetchViolations();
-    }, [currentPage, searchQuery, typeFilter]);
+    }, [searchQuery]); // Only re-fetch if search changes
 
     const filteredViolations = useMemo(() => {
         return violations.filter(v => {
+            // Filter 0: User requested to ONLY show Terminated violations (remove warnings)
+            if (!v.action.toLowerCase().includes("terminate")) return false;
+
             if (typeFilter === "all") return true;
             const type = v.type.toLowerCase();
             const filter = typeFilter.toLowerCase();
@@ -104,6 +103,23 @@ const ViolationsPanel = () => {
             return type.includes(filter);
         });
     }, [violations, typeFilter]);
+
+    // Derived states for consistent pagination
+    const totalItems = filteredViolations.length;
+    const itemsPerPage = 10;
+    const computedTotalPages = Math.ceil(totalItems / itemsPerPage);
+
+    const displayedViolations = useMemo(() => {
+        const start = (currentPage - 1) * itemsPerPage;
+        return filteredViolations.slice(start, start + itemsPerPage);
+    }, [filteredViolations, currentPage]);
+
+    // Reset to page 1 if filter change makes current page empty
+    useEffect(() => {
+        if (currentPage > computedTotalPages && computedTotalPages > 0) {
+            setCurrentPage(1);
+        }
+    }, [computedTotalPages, currentPage]);
 
     const getIcon = (type: string) => {
         const t = type.toLowerCase();
@@ -177,14 +193,14 @@ const ViolationsPanel = () => {
                                                 </div>
                                             </td>
                                         </tr>
-                                    ) : filteredViolations.length === 0 ? (
+                                    ) : displayedViolations.length === 0 ? (
                                         <tr>
                                             <td colSpan={5} className="px-6 py-12 text-center text-text-secondary italic">
                                                 No security flags found.
                                             </td>
                                         </tr>
                                     ) : (
-                                        filteredViolations.map((v, idx) => (
+                                        displayedViolations.map((v, idx) => (
                                             <motion.tr
                                                 key={v.id}
                                                 initial={reduceMotion ? false : { opacity: 0 }}
@@ -215,11 +231,11 @@ const ViolationsPanel = () => {
                                                     <code className="text-xs bg-primary/10 text-primary px-2 py-1 rounded whitespace-nowrap font-mono">{v.interviewId}</code>
                                                 </td>
                                                 <td className="px-4 sm:px-6 py-4 text-center">
-                                                    <div className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10px] sm:text-xs font-medium whitespace-nowrap ${v.action === 'Terminated' ? 'text-red-400 bg-red-500/10' :
+                                                    <div className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10px] sm:text-xs font-medium whitespace-nowrap ${v.action.toLowerCase().includes('terminate') ? 'text-red-400 bg-red-500/10' :
                                                         v.action === 'Flagged' ? 'text-yellow-400 bg-yellow-500/10' :
                                                             'text-green-400 bg-green-500/10'
                                                         }`}>
-                                                        {v.action === 'Terminated' ? <XCircle className="w-3.5 h-3.5" /> :
+                                                        {v.action.toLowerCase().includes('terminate') ? <XCircle className="w-3.5 h-3.5" /> :
                                                             v.action === 'Flagged' ? <AlertTriangle className="w-3.5 h-3.5" /> :
                                                                 <CheckCircle2 className="w-3.5 h-3.5" />}
                                                         {v.action}
@@ -228,16 +244,13 @@ const ViolationsPanel = () => {
                                                 <td className="px-4 sm:px-6 py-4 text-center">
                                                     {v.screenshot ? (
                                                         <div className="flex justify-center">
-                                                            <Button
-                                                                variant="ghost"
-                                                                size="sm"
-                                                                className="h-7 sm:h-8 px-2 sm:px-3 text-[10px] sm:text-xs bg-primary/5 hover:bg-primary/10 border border-primary/10 hover:border-primary/20"
+                                                            <button
                                                                 onClick={() => setPreviewModal({ isOpen: true, violation: v })}
-                                                                icons={<Eye className="w-3.5 h-3.5 sm:w-4 sm:h-4" />}
-                                                                iconsPosition="left"
+                                                                className="w-10 h-10 rounded-xl bg-primary/5 hover:bg-primary/10 border border-primary/10 hover:border-primary/20 flex items-center justify-center transition-all group"
+                                                                title="View Evidence"
                                                             >
-                                                                <span className="hidden xs:inline">Review</span>
-                                                            </Button>
+                                                                <Eye className="w-5 h-5 text-white group-hover:scale-110 transition-transform" />
+                                                            </button>
                                                         </div>
                                                     ) : (
                                                         <span className="text-[10px] sm:text-xs text-text-secondary italic">None</span>
@@ -253,10 +266,10 @@ const ViolationsPanel = () => {
                 </Card>
 
                 {/* Pagination Controls */}
-                {totalPages > 1 && (
+                {computedTotalPages > 1 && (
                     <div className="flex flex-col sm:flex-row items-center justify-between gap-4 mt-6 px-2">
                         <p className="text-sm text-text-secondary order-2 sm:order-1 font-medium">
-                            Showing <span className="font-bold text-text-primary">{(currentPage - 1) * 10 + 1}-{Math.min(currentPage * 10, totalViolations)}</span> of <span className="font-bold text-text-primary underline decoration-primary/30 underline-offset-4">{totalViolations}</span> security flags
+                            Showing <span className="font-bold text-text-primary">{(currentPage - 1) * 10 + 1}-{Math.min(currentPage * 10, totalItems)}</span> of <span className="font-bold text-text-primary underline decoration-primary/30 underline-offset-4">{totalItems}</span> security flags
                         </p>
                         <div className="flex items-center gap-2 order-1 sm:order-2">
                             <Button
@@ -269,11 +282,11 @@ const ViolationsPanel = () => {
                                 Previous
                             </Button>
                             <div className="flex items-center gap-1">
-                                {Array.from({ length: Math.min(5, totalPages) }, (_, i) => {
+                                {Array.from({ length: Math.min(5, computedTotalPages) }, (_, i) => {
                                     let pageNum = i + 1;
-                                    if (totalPages > 5 && currentPage > 3) {
+                                    if (computedTotalPages > 5 && currentPage > 3) {
                                         pageNum = currentPage - 3 + i + 1;
-                                        if (pageNum > totalPages) pageNum = totalPages - (4 - i);
+                                        if (pageNum > computedTotalPages) pageNum = computedTotalPages - (4 - i);
                                     }
                                     if (pageNum <= 0) return null;
 
@@ -294,8 +307,8 @@ const ViolationsPanel = () => {
                             <Button
                                 variant="ghost"
                                 size="sm"
-                                onClick={() => setCurrentPage(prev => Math.min(totalPages, prev + 1))}
-                                disabled={currentPage === totalPages}
+                                onClick={() => setCurrentPage(prev => Math.min(computedTotalPages, prev + 1))}
+                                disabled={currentPage === computedTotalPages}
                                 className="px-3"
                             >
                                 Next

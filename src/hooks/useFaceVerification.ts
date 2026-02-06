@@ -5,7 +5,8 @@ interface UseFaceVerificationConfig {
     enabled: boolean;
     videoElement: HTMLVideoElement | null;
     checkIntervalMs?: number;
-    pauseIdentityCheck?: boolean; // New param to skip id check
+    pauseIdentityCheck?: boolean; // Skip identity check (e.g. when distracted)
+    disableIdentityMatching?: boolean; // Skip identity verification entirely (Presence only)
 }
 
 export type VerificationStatus = 'SUCCESS' | 'NO_FACE' | 'WRONG_FACE' | 'MULTI_FACE' | 'CAMERA_OFF' | 'ERROR';
@@ -17,6 +18,7 @@ export function useFaceVerification({
     videoElement,
     checkIntervalMs = 2000,
     pauseIdentityCheck = false,
+    disableIdentityMatching = false,
 }: UseFaceVerificationConfig) {
     const [isModelsLoaded, setIsModelsLoaded] = useState(false);
     const [isVerifying, setIsVerifying] = useState(false);
@@ -54,7 +56,7 @@ export function useFaceVerification({
     const performVerification = useCallback(async (): Promise<VerificationStatus> => {
         if (!isModelsLoaded || isVerifying || typeof faceapi === 'undefined') return 'ERROR';
 
-        // Check for camera status (Rule 1 & 4)
+        // Check for camera status
         if (!videoElement || videoElement.readyState < 2) {
             setIsCameraOff(true);
             setIsVerified(false);
@@ -70,7 +72,6 @@ export function useFaceVerification({
                 return 'CAMERA_OFF';
             }
         } else {
-            // No stream object
             setIsCameraOff(true);
             setIsVerified(false);
             return 'CAMERA_OFF';
@@ -81,11 +82,11 @@ export function useFaceVerification({
         try {
             setIsVerifying(true);
 
-            // Detect ALL faces to handle multiple persons in frame
-            const detections = await faceapi
-                .detectAllFaces(videoElement)
-                .withFaceLandmarks()
-                .withFaceDescriptors();
+            // 1. Detect ALL faces to handle multiple persons in frame
+            // If identity matching is disabled, we skip descriptor generation for performance
+            const detections = disableIdentityMatching
+                ? await faceapi.detectAllFaces(videoElement).withFaceLandmarks()
+                : await faceapi.detectAllFaces(videoElement).withFaceLandmarks().withFaceDescriptors();
 
             if (detections.length === 0) {
                 setIsVerified(false);
@@ -103,21 +104,25 @@ export function useFaceVerification({
                 return 'MULTI_FACE';
             }
 
-            // Single face detected - proceed with verification
+            // Exactly one face detected
             setMultipleFacesDetected(false);
             setNoFaceDetected(false);
 
-            // CHANGED: If paused (e.g. user distracted/looking away), skip identity check
-            // This prevents "Identity Mismatch" errors when user turns head.
-            if (pauseIdentityCheck) {
-                // We consider it "verified" in the sense that we don't block them.
-                // We reset mismatch count or keep it as is? 
-                // Resetting helps prevent immediate termination on return if they were at limit.
+            // 2. Presence-Only Mode: If identity matching is disabled, we stop here
+            if (disableIdentityMatching) {
                 setIsVerified(true);
                 setIsWrongFaceDetected(false);
-                return 'SUCCESS'; // Or 'PAUSED' if we had that status, but SUCCESS works to keep flow going
+                return 'SUCCESS';
             }
 
+            // 3. Identity Matching Mode: Check if matching is paused (e.g. user distracted)
+            if (pauseIdentityCheck) {
+                setIsVerified(true);
+                setIsWrongFaceDetected(false);
+                return 'SUCCESS';
+            }
+
+            // 4. Full Identity Verification
             const embedding = detections[0].descriptor;
             const result = await verifyFace(embedding);
 
@@ -138,7 +143,7 @@ export function useFaceVerification({
         } finally {
             setIsVerifying(false);
         }
-    }, [videoElement, isModelsLoaded, isVerifying, pauseIdentityCheck]);
+    }, [videoElement, isModelsLoaded, isVerifying, pauseIdentityCheck, disableIdentityMatching]);
 
     // Continuous verification loop
     useEffect(() => {

@@ -5,6 +5,7 @@ import {
   EyeIcon,
   EyeOffIcon,
   Loader2,
+  Trash2,
   XIcon,
 } from "lucide-react";
 import AppLayout from "../components/layout/AppLayout";
@@ -272,10 +273,25 @@ const PasswordSecurityComponent = () => {
 // -------------------------------------------------------
 const ProfileSettingsPage = () => {
   const navigate = useNavigate();
-  const { user, token, loading, refreshUser, logout } = useAuth();
+  const { user, token, loading, refreshUser, logout, deleteAccount } = useAuth();
   const reduceMotion = useReducedMotion();
 
   const [showLogoutModal, setShowLogoutModal] = useState(false);
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+
+  const handleDeleteAccount = async () => {
+    try {
+      setDeleting(true);
+      await deleteAccount();
+      setShowDeleteModal(false);
+    } catch (err: any) {
+      console.error("Account deletion failed:", err);
+      alert(err.response?.data?.message || "Failed to delete account. Please try again.");
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   // Fetch latest user from backend
   useEffect(() => {
@@ -349,6 +365,14 @@ const ProfileSettingsPage = () => {
       icon: ImagesPath.logoutIcon,
       color: "#f6616a",
     },
+    {
+      title: "Delete Account",
+      description: "Permanently remove your account and data",
+      onClick: () => setShowDeleteModal(true),
+      icon: null,
+      color: "#f6616a",
+      isDanger: true
+    },
   ];
 
   return (
@@ -382,14 +406,14 @@ const ProfileSettingsPage = () => {
                 whileHover={reduceMotion ? undefined : tab.onClick ? { y: -3 } : undefined}
                 transition={{ type: "spring", stiffness: 240, damping: 18 }}
                 className={`bg-card border border-border p-4 rounded-md ${tab.onClick
-                    ? "cursor-pointer hover:bg-primary/5"
-                    : ""
-                  } transition-colors duration-200`}
+                  ? "cursor-pointer hover:bg-primary/5"
+                  : ""
+                  } ${tab.isDanger ? "border-red-500/20 hover:border-red-500/50" : ""} transition-colors duration-200`}
                 onClick={tab.onClick}
               >
                 <div className="flex justify-between items-center">
                   <div>
-                    <h3 className="text-text-primary">{tab.title}</h3>
+                    <h3 className={`text-text-primary ${tab.isDanger ? "text-red-500" : ""}`}>{tab.title}</h3>
                     <p className="text-text-secondary">{tab.description}</p>
                   </div>
                   <ChevronRight className="text-text-secondary" />
@@ -407,6 +431,17 @@ const ProfileSettingsPage = () => {
           title="Confirm Logout"
           message="Are you sure you want to log out?"
           confirmText="Log Out"
+          cancelText="Cancel"
+          confirmColor="#f6616a"
+        />
+
+        <ConfirmationModal
+          isOpen={showDeleteModal}
+          onClose={() => setShowDeleteModal(false)}
+          onConfirm={handleDeleteAccount}
+          title="Delete Account"
+          message="Are you sure you want to delete your account? This action is permanent and cannot be undone."
+          confirmText={deleting ? "Deleting..." : "Delete Permanently"}
           cancelText="Cancel"
           confirmColor="#f6616a"
         />

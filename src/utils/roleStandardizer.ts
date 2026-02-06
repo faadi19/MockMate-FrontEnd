@@ -54,9 +54,65 @@ export const ROLE_DEFINITIONS: Record<string, string[]> = {
     "Engineering Manager": ["engineering manager", "em", "tech lead", "team lead"],
     "Sales Engineer": ["sales engineer", "pre-sales", "technical sales"],
     "Developer Advocate": ["developer advocate", "devrel", "developer relations"],
+
+    // --- Management & IT ---
+    "IT Manager": ["it manager", "information technology manager", "it lead", "it director", "head of it"],
+    "HR Manager": ["hr manager", "human resources", "talent acquisition manager", "hr lead"],
+    "Sales Manager": ["sales manager", "account manager", "sales lead", "business development manager"],
+    "Operations Manager": ["operations manager", "ops manager", "ops lead"],
+    "Customer Success Manager": ["customer success", "csm", "account management"],
 };
 
 export const STANDARD_ROLES = Object.keys(ROLE_DEFINITIONS);
+
+/**
+ * Checks if a role is a valid standard role (case-insensitive)
+ */
+export const isValidStandardRole = (role: string): boolean => {
+    if (!role) return false;
+    const normalizedRole = role.toLowerCase().trim();
+    return STANDARD_ROLES.some(standardRole => 
+        standardRole.toLowerCase() === normalizedRole
+    );
+};
+
+/**
+ * Filters out inappropriate role suggestions
+ * Removes roles containing adult content keywords, age restrictions, etc.
+ */
+export const filterInappropriateSuggestions = (suggestions: string[]): string[] => {
+    const inappropriateKeywords = [
+        '18+',
+        'adult',
+        'nsfw',
+        'xxx',
+        'porn',
+        'sex',
+        'explicit',
+        'mature content',
+        'dating',
+        'escort',
+        'companion',
+        'sugar',
+        'sugar daddy',
+        'sugar mommy',
+        'onlyfans',
+        'cam',
+        'webcam',
+        'stripper',
+        'dancer',
+        'massage',
+        'therapeutic',
+        'intimate',
+    ];
+
+    return suggestions.filter(suggestion => {
+        const lowerSuggestion = suggestion.toLowerCase();
+        return !inappropriateKeywords.some(keyword => 
+            lowerSuggestion.includes(keyword)
+        );
+    });
+};
 
 /**
  * Standardizes a user-input job role into a consistent format.

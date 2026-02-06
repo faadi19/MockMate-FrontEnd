@@ -11,7 +11,7 @@ import { useCheatingDetection } from "../hooks/useCheatingDetection";
 import { useFaceVerification } from "../hooks/useFaceVerification";
 import { API_BASE_URL } from "../config/api";
 import { reportViolation } from "../utils/faceVerification";
-import { Camera, AlertCircle, Users, UserX, Clock } from "lucide-react";
+import { Camera, AlertCircle, Users, UserX } from "lucide-react";
 
 interface ChatMessage {
   sender: "ai" | "user";
@@ -114,8 +114,10 @@ const InterviewChatPage = () => {
 
   // Monitoring States
   const [rule1Countdown, setRule1Countdown] = useState<number | null>(null);
-  const [rule1Stage, setRule1Stage] = useState<1 | 2 | null>(null); // 1: Yellow, 2: Red
-  const [rule3Countdown, setRule3Countdown] = useState<number | null>(null);
+  const [rule2Countdown, setRule2Countdown] = useState<number | null>(null); // Identity Mismatch
+  const [rule3Countdown, setRule3Countdown] = useState<number | null>(null); // Multiple Faces
+  const [phoneWarningCountdown, setPhoneWarningCountdown] = useState<number | null>(null);
+  const [distractionWarningCountdown, setDistractionWarningCountdown] = useState<number | null>(null);
   const [isInterviewTerminated, setIsInterviewTerminated] = useState(false);
   const [violationType, setViolationType] = useState<string | null>(null);
   const [sessionFinished, setSessionFinished] = useState(false);
@@ -147,6 +149,12 @@ const InterviewChatPage = () => {
   const [faceLandmarks, setFaceLandmarks] = useState<any[] | null>(null);
   const [handLandmarks, setHandLandmarks] = useState<any[][] | null>(null);
   const [isSampling, setIsSampling] = useState<boolean>(false);
+
+  // Capture Refs
+  const hasCapturedMultiFaceRef = useRef<boolean>(false);
+  const multiFaceScreenshotRef = useRef<string | undefined>(undefined);
+  const hasCapturedPhoneRef = useRef<boolean>(false);
+  const phoneScreenshotRef = useRef<string | undefined>(undefined);
 
   useEffect(() => {
     // Get video element and landmarks from MediaPipe
@@ -182,17 +190,16 @@ const InterviewChatPage = () => {
   /* ============================================================
      IDENTITY MISMATCH HANDLING
      ============================================================ */
-  const { mismatchCount, multipleFacesDetected, noFaceDetected, isCameraOff, isWrongFaceDetected } = useFaceVerification({
+  const { multipleFacesDetected, noFaceDetected, isCameraOff, isWrongFaceDetected } = useFaceVerification({
     enabled: mediaPipeEnabled && !!videoElement && !isInterviewTerminated,
     videoElement,
     checkIntervalMs: 2000,
-    // CHANGED: Pause identity check if user is distracted (looking away)
-    // This allows coaching mode: warning for distraction but no termination for identity mismatch
-    pauseIdentityCheck: cheatingResult.status === "Distracted"
+    disableIdentityMatching: true // ⭐ Live interview: Presence monitoring only
   });
 
   const captureViolationFrame = useCallback(() => {
-    if (!videoElement) return undefined;
+    // Rule: Ensure video frame is ready before capture (readyState >= 2)
+    if (!videoElement || videoElement.readyState < 2) return undefined;
     try {
       const canvas = document.createElement('canvas');
       canvas.width = videoElement.videoWidth;
@@ -208,16 +215,19 @@ const InterviewChatPage = () => {
     return undefined;
   }, [videoElement]);
 
-  const terminateInterview = useCallback(async (type: string) => {
+  const terminateInterview = useCallback(async (type: string, manualScreenshot?: string) => {
     if (isInterviewTerminated) return;
 
+    // Capture screenshot IMMEDIATELY before stopping camera/mediapipe
+    const screenshot = manualScreenshot || captureViolationFrame();
+
     setIsInterviewTerminated(true);
-    setViolationType(type);
 
     let message = "";
     if (type === "IDENTITY_MISMATCH") message = "Security Protocol Violation: Unauthorized person detected. Session terminated.";
     else if (type === "CAMERA_OFF") message = "Security Protocol Violation: Camera connection lost or disabled. Session terminated.";
     else if (type === "MULTIPLE_FACES") message = "Security Protocol Violation: Multiple persons detected. Session terminated.";
+    else if (type === "PHONE_DETECTED") message = "Security Protocol Violation: Mobile phone usage detected. Session terminated.";
 
     setError(message);
 
@@ -259,9 +269,6 @@ const InterviewChatPage = () => {
       console.error('Error stopping video tracks during violation:', err);
     }
 
-    // Capture screenshot for identity mismatch or other critical violations
-    const screenshot = type === "IDENTITY_MISMATCH" ? captureViolationFrame() : undefined;
-
     // PREVENT REFRESHe RESUMPTION: Mark session as completed immediately
     localStorage.setItem("interviewCompleted", "true");
     if (sessionId) {
@@ -277,66 +284,142 @@ const InterviewChatPage = () => {
     setTimeout(() => navigate("/dashboard", { replace: true }), 5000);
   }, [isInterviewTerminated, sessionId, captureViolationFrame, navigate]);
 
-  // Rule 2: Different Person Detected (Immediate)
-  useEffect(() => {
-    if (isWrongFaceDetected && !isInterviewTerminated) {
-      terminateInterview("IDENTITY_MISMATCH");
-    }
-  }, [isWrongFaceDetected, isInterviewTerminated, terminateInterview]);
-
-  // Rule 1: Camera OFF (Technical Failure) - Terminate
+  // Rule 2: Different Person Detected (Warning Only)
   useEffect(() => {
     if (isInterviewTerminated) return;
 
     let timer: any;
-    // Only warn/terminate if camera is technically OFF/Broken OR if NO FACE is detected (user left/covered cam)
+    if (isWrongFaceDetected) {
+      if (rule2Countdown === null) {
+        setRule2Countdown(10);
+        // Log violation but don't terminate
+      } else if (rule2Countdown > 0) {
+        timer = setTimeout(() => setRule2Countdown(prev => prev! - 1), 1000);
+      }
+    } else {
+      setRule2Countdown(null);
+    }
+
+    return () => clearTimeout(timer);
+  }, [isWrongFaceDetected, rule2Countdown, isInterviewTerminated, sessionId, captureViolationFrame]);
+
+  // Rule 1: Camera OFF / No Face (Warn then Terminate after 10s)
+  useEffect(() => {
+    if (isInterviewTerminated) return;
+
+    // SUPPRESSION: If Rule 3 (Multiple Faces) is active, we don't process Rule 1 warnings.
+    if (rule3Countdown !== null && rule3Countdown > 0) {
+      setRule1Countdown(null);
+      return;
+    }
+
+    let timer: any;
     const shouldWarn = isCameraOff || noFaceDetected;
 
     if (shouldWarn) {
-      if (rule1Stage === null) {
-        setRule1Stage(1);
-        setRule1Countdown(10);
-      } else if (rule1Stage === 1) {
-        if (rule1Countdown! > 0) {
-          timer = setTimeout(() => setRule1Countdown(prev => prev! - 1), 1000);
-        } else {
-          setRule1Stage(2);
-          setRule1Countdown(10); // Final warning countdown
-        }
-      } else if (rule1Stage === 2) {
-        if (rule1Countdown! > 0) {
-          timer = setTimeout(() => setRule1Countdown(prev => prev! - 1), 1000);
-        } else {
+      if (rule1Countdown === null) {
+        setRule1Countdown(10); // Start 10s frozen countdown
+      } else if (rule1Countdown > 0) {
+        timer = setTimeout(() => setRule1Countdown(prev => prev! - 1), 1000);
+      } else if (rule1Countdown === 0) {
+        // T=0: FINAL CHECK
+        if (shouldWarn) {
           terminateInterview("CAMERA_OFF");
+        } else {
+          setRule1Countdown(null);
         }
       }
     } else {
-      setRule1Stage(null);
+      // Clear immediately if warning condition is gone
       setRule1Countdown(null);
     }
 
     return () => clearTimeout(timer);
-  }, [isCameraOff, noFaceDetected, rule1Countdown, rule1Stage, isInterviewTerminated, terminateInterview]);
+  }, [isCameraOff, noFaceDetected, rule1Countdown, isInterviewTerminated, rule3Countdown, terminateInterview]);
 
-  // Rule 3: Multiple Faces
+  // Rule 3: Multiple Faces (Critical Violation - Terminate after 5s)
   useEffect(() => {
     if (isInterviewTerminated) return;
 
     let timer: any;
     if (multipleFacesDetected) {
+      // Immediate capture on first detection
+      if (!hasCapturedMultiFaceRef.current) {
+        multiFaceScreenshotRef.current = captureViolationFrame();
+        hasCapturedMultiFaceRef.current = true;
+      }
+
       if (rule3Countdown === null) {
-        setRule3Countdown(5);
+        setRule3Countdown(5); // Start 5s frozen countdown
       } else if (rule3Countdown > 0) {
         timer = setTimeout(() => setRule3Countdown(prev => prev! - 1), 1000);
-      } else {
-        terminateInterview("MULTIPLE_FACES");
+      } else if (rule3Countdown === 0) {
+        // T=0: FINAL CHECK
+        if (multipleFacesDetected) {
+          terminateInterview("MULTIPLE_FACES", multiFaceScreenshotRef.current);
+        } else {
+          setRule3Countdown(null);
+        }
       }
     } else {
+      // Clear immediately if warning condition is gone
       setRule3Countdown(null);
+      hasCapturedMultiFaceRef.current = false; // Reset capture flag so we can capture again if it happens later
     }
 
     return () => clearTimeout(timer);
-  }, [multipleFacesDetected, rule3Countdown, isInterviewTerminated, terminateInterview]);
+  }, [multipleFacesDetected, rule3Countdown, isInterviewTerminated, terminateInterview, captureViolationFrame]);
+
+  // Rule 4: Phone Detection Warning
+  useEffect(() => {
+    if (isInterviewTerminated) return;
+
+    let timer: any;
+    if (cheatingResult.phoneDetected) {
+      // Immediate capture on first detection
+      if (!hasCapturedPhoneRef.current) {
+        phoneScreenshotRef.current = captureViolationFrame();
+        hasCapturedPhoneRef.current = true;
+      }
+
+      if (phoneWarningCountdown === null) {
+        setPhoneWarningCountdown(10);
+      } else if (phoneWarningCountdown > 0) {
+        timer = setTimeout(() => setPhoneWarningCountdown(prev => prev! - 1), 1000);
+      } else if (phoneWarningCountdown === 0) {
+        if (cheatingResult.phoneDetected) {
+          terminateInterview("PHONE_DETECTED", phoneScreenshotRef.current);
+        } else {
+          setPhoneWarningCountdown(null);
+        }
+      }
+    } else {
+      setPhoneWarningCountdown(null);
+      hasCapturedPhoneRef.current = false;
+    }
+
+    return () => clearTimeout(timer);
+  }, [cheatingResult.phoneDetected, phoneWarningCountdown, isInterviewTerminated, terminateInterview, captureViolationFrame]);
+
+  // Rule 5: Distraction Warning (including Expressions/Eye Contact)
+  useEffect(() => {
+    if (isInterviewTerminated) return;
+
+    let timer: any;
+    const isDistracted = cheatingResult.status === "Distracted" || cheatingResult.behavioralCheatingDetected;
+
+    if (isDistracted) {
+      if (distractionWarningCountdown === null) {
+        setDistractionWarningCountdown(10);
+      } else if (distractionWarningCountdown > 0) {
+        timer = setTimeout(() => setDistractionWarningCountdown(prev => prev! - 1), 1000);
+      }
+    } else {
+      setDistractionWarningCountdown(null);
+    }
+
+    return () => clearTimeout(timer);
+  }, [cheatingResult.status, cheatingResult.behavioralCheatingDetected, distractionWarningCountdown, isInterviewTerminated, sessionId, captureViolationFrame]);
 
   // Phone detection logic (3-stage warning)
   useEffect(() => {
@@ -710,15 +793,39 @@ const InterviewChatPage = () => {
 
       // Display first question in chat if available
       if (data.question) {
-        const initialChat: ChatMessage[] = [
-          {
-            sender: "ai",
-            text: data.question,
-            questionIndex: questionIndex,
-          },
-        ];
-        setChat(initialChat);
-        localStorage.setItem(`interviewChat_${data.sessionId || sessionIdToLoad}`, JSON.stringify(initialChat));
+        const savedChat = localStorage.getItem(`interviewChat_${data.sessionId || sessionIdToLoad}`);
+        if (savedChat) {
+          try {
+            const parsedChat = JSON.parse(savedChat);
+            if (Array.isArray(parsedChat) && parsedChat.length > 0) {
+              // Filter out any garbage empty messages
+              const cleanHistory = parsedChat.filter((m: any) => m.text && m.text.trim());
+
+              // Merge: Check if the current question from data.question is already in the chat
+              const isAlreadyPresent = cleanHistory.some(
+                (m: any) => m.sender === "ai" && m.text === data.question && m.questionIndex === questionIndex
+              );
+
+              if (!isAlreadyPresent) {
+                // If not present (e.g. we just moved to a new question and refreshed), append it
+                const updatedChat = [...cleanHistory, { sender: "ai", text: data.question, questionIndex: questionIndex }];
+                setChat(updatedChat);
+              } else {
+                setChat(cleanHistory);
+              }
+
+              // Mark as played to avoid double TTS
+              lastTtsMessageRef.current = `${data.sessionId || sessionIdToLoad}-${questionIndex}`;
+            } else {
+              setChat([{ sender: "ai", text: data.question, questionIndex: questionIndex }]);
+            }
+          } catch (e) {
+            setChat([{ sender: "ai", text: data.question, questionIndex: questionIndex }]);
+          }
+        } else {
+          setChat([{ sender: "ai", text: data.question, questionIndex: questionIndex }]);
+        }
+
         setIsSampling(true);
         // Ensure MediaPipe is enabled when session loads
         setMediaPipeEnabled(true);
@@ -795,7 +902,9 @@ const InterviewChatPage = () => {
           if (savedChat) {
             setSessionId(existingSessionId);
             const parsedChat = JSON.parse(savedChat);
-            setChat(parsedChat);
+            if (Array.isArray(parsedChat)) {
+              setChat(parsedChat.filter((m: any) => m.text && m.text.trim()));
+            }
 
             if (savedIndex) setCurrentQuestionIndex(Number(savedIndex));
             if (savedTotal) setTotalQuestions(Number(savedTotal));
@@ -865,7 +974,7 @@ const InterviewChatPage = () => {
      SAVE PROGRESS (so refresh won't restart)
      ============================================================ */
   useEffect(() => {
-    if (!sessionId) return;
+    if (!sessionId || chat.length === 0) return;
 
     localStorage.setItem(`interviewChat_${sessionId}`, JSON.stringify(chat));
     localStorage.setItem(`interviewQuestionIndex_${sessionId}`, String(currentQuestionIndex));
@@ -876,7 +985,7 @@ const InterviewChatPage = () => {
      SEND ANSWER → GET NEXT QUESTION
      ============================================================ */
   const handleSendMessage = async () => {
-    if (!input.trim() || !sessionId) return;
+    if (!input.trim() || !sessionId || loading) return;
 
     const token = localStorage.getItem("token");
     const answer = input;
@@ -1025,7 +1134,7 @@ const InterviewChatPage = () => {
   return (
     <>
       <AppLayout fixLayout={true}>
-        <div className={`flex flex-col lg:flex-row w-full h-full gap-4 ${rule1Stage === 2 ? 'blur-md pointer-events-none transition-all duration-500' : ''}`}>
+        <div className="flex flex-col lg:flex-row w-full h-full gap-4">
           <div className="flex flex-col flex-1 w-full h-full">
             <ContentHeader
               title="Interview Chat"
@@ -1036,7 +1145,7 @@ const InterviewChatPage = () => {
 
             <div
               ref={chatContainerRef}
-              className="flex-1 overflow-y-auto flex flex-col gap-4 p-4"
+              className="flex-1 overflow-y-auto flex flex-col gap-4 p-4 pt-6"
             >
               {sessionLoading && (
                 <div className="flex items-center justify-center py-8">
@@ -1048,7 +1157,7 @@ const InterviewChatPage = () => {
                 <p className="text-gray-400">Processing...</p>
               )}
 
-              {!sessionLoading && chat.map((msg, idx) => (
+              {!sessionLoading && chat.filter(m => m.text && m.text.trim()).map((msg, idx) => (
                 <motion.div
                   key={idx}
                   initial={{ opacity: 0, y: 10 }}
@@ -1099,7 +1208,7 @@ const InterviewChatPage = () => {
               {error && <p className="text-sm text-red-400 mb-2">{error}</p>}
 
               {/* Identity Verification Warnings */}
-              {mismatchCount >= 2 && mismatchCount < 6 && !sessionFinished && (
+              {(rule1Countdown !== null || rule2Countdown !== null || rule3Countdown !== null) && (
                 <div className="mb-2 p-3 bg-red-900/40 border border-red-500 rounded-lg text-red-100 text-xs font-semibold animate-pulse shadow-lg">
                   <div className="flex items-center gap-2 mb-1">
                     <svg className="w-4 h-4 text-red-400" fill="currentColor" viewBox="0 0 20 20">
@@ -1107,10 +1216,10 @@ const InterviewChatPage = () => {
                     </svg>
                     <span className="uppercase tracking-wider">Security Protocol Alert</span>
                   </div>
-                  {noFaceDetected ? "Candidate face not detected. Please remain in frame." :
-                    multipleFacesDetected ? "Multiple individuals detected. This is a critical security violation." :
+                  {rule3Countdown !== null ? "Multiple individuals detected. This is a critical security violation." :
+                    rule1Countdown !== null ? "Candidate face not detected or camera off. Please remain in frame." :
                       "Registered candidate not detected. Unauthorized individual present."}
-                  <span className="block mt-1 text-red-300 opacity-80 italic">Proctoring Status: {mismatchCount}/6 violation flags recorded.</span>
+                  <span className="block mt-1 text-red-300 opacity-80 italic">Proctoring Status: Session will terminate for multiple persons or camera violations.</span>
                 </div>
               )}
 
@@ -1129,10 +1238,10 @@ const InterviewChatPage = () => {
                     }
                   }}
                   onKeyDown={handleKeyDown}
-                  placeholder="Type your answer..."
-                  className="w-full px-4 py-3 pr-12 rounded-lg bg-card border border-border focus:outline-none focus:ring-2 focus:ring-primary/35 focus:border-transparent text-text-primary placeholder:text-text-secondary/70 resize-none scrollbar-hide"
+                  placeholder={loading ? "Processing your answer..." : "Type your answer..."}
+                  className={`w-full px-4 py-3 pr-12 rounded-lg bg-card border border-border focus:outline-none focus:ring-2 focus:ring-primary/35 focus:border-transparent text-text-primary placeholder:text-text-secondary/70 resize-none scrollbar-hide transition-all ${loading ? 'opacity-50 cursor-not-allowed grayscale-[0.3]' : ''}`}
                   rows={1}
-                  disabled={sessionLoading || !sessionId}
+                  disabled={sessionLoading || !sessionId || loading}
                 />
 
                 <Button
@@ -1236,7 +1345,7 @@ const InterviewChatPage = () => {
       </AppLayout>
 
       {/* Rule 1 Warning (Yellow) */}
-      {rule1Stage === 1 && rule1Countdown !== null && !isInterviewTerminated && (
+      {rule1Countdown !== null && !isInterviewTerminated && (
         <div className="fixed top-20 left-1/2 -translate-x-1/2 z-[100] w-[90%] max-w-lg">
           <motion.div
             initial={{ y: -100, opacity: 0 }}
@@ -1248,7 +1357,7 @@ const InterviewChatPage = () => {
             </div>
             <div className="flex-1">
               <h3 className="text-yellow-900 font-bold text-lg">Camera is Off</h3>
-              <p className="text-yellow-800 text-sm">Please turn it on within 10 seconds to continue.</p>
+              <p className="text-yellow-800 text-sm">Please turn it on to continue the session safely.</p>
             </div>
             <div className="relative size-12 flex items-center justify-center">
               <svg className="absolute inset-0 size-full -rotate-90" viewBox="0 0 100 100">
@@ -1261,42 +1370,80 @@ const InterviewChatPage = () => {
         </div>
       )}
 
-      {/* Rule 1 Stage 2 / Final Warning (Red) */}
-      {rule1Stage === 2 && rule1Countdown !== null && !isInterviewTerminated && (
-        <div className="fixed inset-0 z-[999] bg-black/60 backdrop-blur-sm flex items-center justify-center p-6">
+
+      {/* Rule 2: Identity Mismatch Warning */}
+      {rule2Countdown !== null && !isInterviewTerminated && (
+        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-[100] w-[90%] max-w-lg">
           <motion.div
-            initial={{ scale: 0.9, opacity: 0 }}
-            animate={{ scale: 1, opacity: 1 }}
-            className="bg-slate-900 border-2 border-red-500 rounded-2xl p-8 max-w-md w-full text-center shadow-[0_0_50px_rgba(239,68,68,0.3)]"
+            initial={{ y: -100, opacity: 0 }}
+            animate={{ y: 0, opacity: 1 }}
+            className="bg-red-600 border-2 border-red-700 rounded-xl p-4 shadow-2xl flex items-center gap-4"
           >
-            <div className="bg-red-500/20 size-20 rounded-full flex items-center justify-center mx-auto mb-6 border border-red-500/30">
-              <AlertCircle className="text-red-500 size-12 animate-pulse" />
+            <div className="bg-red-700/20 p-2 rounded-full">
+              <UserX className="text-white size-6" />
             </div>
-            <h2 className="text-red-500 text-3xl font-black mb-4 uppercase italic tracking-wider">Final Warning</h2>
-            <p className="text-slate-300 text-lg mb-8">Interview will be terminated immediately. Enable camera now!</p>
-            <div className="text-6xl font-black text-white mb-2">{rule1Countdown}</div>
-            <div className="text-red-500/60 text-xs font-bold uppercase tracking-[0.2em]">Seconds Remaining</div>
+            <div className="flex-1 text-white">
+              <h3 className="font-bold text-lg">Identity Alert</h3>
+              <p className="text-sm opacity-90">Unauthorized person detected. Please ensure the registered candidate is facing the camera.</p>
+            </div>
+            <div className="relative size-12 flex items-center justify-center">
+              <svg className="absolute inset-0 size-full -rotate-90" viewBox="0 0 100 100">
+                <circle cx="50" cy="50" r="45" fill="none" stroke="rgba(255, 255, 255, 0.2)" strokeWidth="8" />
+                <circle cx="50" cy="50" r="45" fill="none" stroke="white" strokeWidth="8" strokeDasharray="283" strokeDashoffset={283 - (283 * (rule2Countdown / 10))} className="transition-all duration-1000 ease-linear" />
+              </svg>
+              <span className="text-white font-black text-xl">{rule2Countdown}</span>
+            </div>
           </motion.div>
         </div>
       )}
 
-      {/* Rule 2: Identity Mismatch (Red - Immediate) */}
-      {isInterviewTerminated && violationType === "IDENTITY_MISMATCH" && (
-        <div className="fixed inset-0 z-[1000] bg-slate-950 flex items-center justify-center p-6">
+      {/* Phone Detection Warning */}
+      {phoneWarningCountdown !== null && !isInterviewTerminated && (
+        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-[100] w-[90%] max-w-lg">
           <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            className="text-center max-w-lg"
+            initial={{ y: -100, opacity: 0 }}
+            animate={{ y: 0, opacity: 1 }}
+            className="bg-orange-600 border-2 border-orange-700 rounded-xl p-4 shadow-2xl flex items-center gap-4"
           >
-            <div className="size-24 bg-red-600 rounded-full flex items-center justify-center mx-auto mb-8 shadow-[0_0_40px_rgba(220,38,38,0.5)]">
-              <UserX className="text-white size-14" />
+            <div className="bg-orange-700/20 p-2 rounded-full">
+              <AlertCircle className="text-white size-6" />
             </div>
-            <h1 className="text-red-500 text-4xl font-black mb-4 uppercase tracking-tighter">Security Violation</h1>
-            <p className="text-white text-xl font-medium mb-2">Unauthorized Person Detected</p>
-            <p className="text-slate-400 mb-8">The assessment has been terminated to ensure integrity. A report has been sent to the proctoring team.</p>
-            <div className="bg-slate-900 border border-slate-800 rounded-lg p-4 inline-flex items-center gap-3 text-slate-400">
-              <Clock className="size-5" />
-              <span>Redirecting to dashboard...</span>
+            <div className="flex-1 text-white">
+              <h3 className="font-bold text-lg">Phone Detected</h3>
+              <p className="text-sm opacity-90">Please put away all mobile devices. Use of phones is strictly prohibited.</p>
+            </div>
+            <div className="relative size-12 flex items-center justify-center text-white">
+              <svg className="absolute inset-0 size-full -rotate-90" viewBox="0 0 100 100">
+                <circle cx="50" cy="50" r="45" fill="none" stroke="rgba(255, 255, 255, 0.2)" strokeWidth="8" />
+                <circle cx="50" cy="50" r="45" fill="none" stroke="white" strokeWidth="8" strokeDasharray="283" strokeDashoffset={283 - (283 * (phoneWarningCountdown / 10))} className="transition-all duration-1000 ease-linear" />
+              </svg>
+              <span className="font-black text-xl">{phoneWarningCountdown}</span>
+            </div>
+          </motion.div>
+        </div>
+      )}
+
+      {/* Distraction/Focus Warning */}
+      {distractionWarningCountdown !== null && !isInterviewTerminated && (
+        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-[100] w-[90%] max-w-lg">
+          <motion.div
+            initial={{ y: -100, opacity: 0 }}
+            animate={{ y: 0, opacity: 1 }}
+            className="bg-indigo-600 border-2 border-indigo-700 rounded-xl p-4 shadow-2xl flex items-center gap-4"
+          >
+            <div className="bg-indigo-700/20 p-2 rounded-full">
+              <UserX className="text-white size-6" />
+            </div>
+            <div className="flex-1 text-white">
+              <h3 className="font-bold text-lg">Focus Warning</h3>
+              <p className="text-sm opacity-90">Please maintain eye contact and stay focused on the assessment screen.</p>
+            </div>
+            <div className="relative size-12 flex items-center justify-center text-white">
+              <svg className="absolute inset-0 size-full -rotate-90" viewBox="0 0 100 100">
+                <circle cx="50" cy="50" r="45" fill="none" stroke="rgba(255, 255, 255, 0.2)" strokeWidth="8" />
+                <circle cx="50" cy="50" r="45" fill="none" stroke="white" strokeWidth="8" strokeDasharray="283" strokeDashoffset={283 - (283 * (distractionWarningCountdown / 10))} className="transition-all duration-1000 ease-linear" />
+              </svg>
+              <span className="font-black text-xl">{distractionWarningCountdown}</span>
             </div>
           </motion.div>
         </div>
@@ -1371,9 +1518,9 @@ const InterviewChatPage = () => {
       )}
 
       {/* General Termination Overlay */}
-      {isInterviewTerminated && violationType !== "IDENTITY_MISMATCH" && (
-        <div className="fixed inset-0 z-[1000] bg-slate-950 flex items-center justify-center p-6 text-center">
-          <div className="max-w-lg">
+      {isInterviewTerminated && (
+        <div className="fixed inset-0 z-[1000] bg-slate-950 flex items-center justify-center p-6">
+          <div className="text-center max-w-lg">
             <div className="size-20 bg-red-500/20 rounded-full flex items-center justify-center mx-auto mb-6 border border-red-500/30">
               <AlertCircle className="text-red-500 size-12" />
             </div>
